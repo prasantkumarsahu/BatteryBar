@@ -1,0 +1,3 @@
+# Build outputs (made by build.ps1)
+*.exe
+*.ico
