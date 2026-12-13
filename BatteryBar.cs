@@ -1,6 +1,7 @@
-// BatteryBar: a small animated battery + time-remaining widget that sits on the Windows taskbar.
+// BatteryBar: a small animated battery, internet speed and CPU / RAM / GPU widget that sits on the Windows taskbar.
 // Compiles with the csc.exe that ships with Windows (C# 5, .NET Framework 4).
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -18,7 +19,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("BatteryBar")]
 [assembly: AssemblyProduct("BatteryBar")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class Native
 {
@@ -52,6 +53,15 @@ static class Native
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MEMORYSTATUSEX
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+    }
+    [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
 
     public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     public const uint SWP_NOSIZE = 0x1, SWP_NOACTIVATE = 0x10;
@@ -92,6 +102,143 @@ sealed class SlidingText
     }
 }
 
+// GPU load as Task Manager shows it: the busiest engine (3D, copy, video...) of any GPU, with every
+// process's share of that engine added up. Read on a background thread because the "GPU Engine"
+// counter category has an instance per process per engine and takes a few milliseconds to read.
+sealed class GpuMonitor
+{
+    volatile float value = -1f; // -1 not sampled yet, -2 not available on this PC
+    volatile bool enabled;
+    Dictionary<string, CounterSample> last = new Dictionary<string, CounterSample>();
+
+    public float Value { get { return value; } }
+    public bool Enabled { get { return enabled; } set { enabled = value; } }
+
+    public void Start()
+    {
+        Thread t = new Thread(Loop);
+        t.IsBackground = true;
+        t.Priority = ThreadPriority.BelowNormal;
+        t.Start();
+    }
+
+    void Loop()
+    {
+        while (true)
+        {
+            int wait = 1000;
+            if (enabled)
+            {
+                try { Sample(); }
+                catch (Exception) { value = -2f; last.Clear(); wait = 30000; } // no counters; retry later
+            }
+            else if (last.Count > 0) { last.Clear(); value = -1f; }
+            Thread.Sleep(wait);
+        }
+    }
+
+    void Sample()
+    {
+        InstanceDataCollection util = new PerformanceCounterCategory("GPU Engine").ReadCategory()["Utilization Percentage"];
+        if (util == null) throw new InvalidOperationException();
+        Dictionary<string, CounterSample> now = new Dictionary<string, CounterSample>();
+        Dictionary<string, float> perEngine = new Dictionary<string, float>();
+        foreach (InstanceData d in util.Values)
+        {
+            CounterSample s = d.Sample, prev;
+            now[d.InstanceName] = s;
+            if (!last.TryGetValue(d.InstanceName, out prev)) continue;
+            // "pid_1234_luid_0x0_0x1_phys_0_eng_3_engtype_3D": everything from "luid" names the engine.
+            int i = d.InstanceName.IndexOf("luid_", StringComparison.Ordinal);
+            string engine = i >= 0 ? d.InstanceName.Substring(i) : d.InstanceName;
+            float sum;
+            perEngine.TryGetValue(engine, out sum);
+            perEngine[engine] = sum + CounterSample.Calculate(prev, s);
+        }
+        bool first = last.Count == 0;
+        last = now;
+        if (first) return; // utilization needs two samples
+        float max = 0f;
+        foreach (float v in perEngine.Values) max = Math.Max(max, v);
+        value = Math.Min(100f, max);
+    }
+}
+
+// Where the taskbar has room: the free stretch between the weather widget and the first centered
+// button (Start), and between the last app button and the system tray. Windows 11 draws these
+// buttons itself without child windows, so they are found through UI Automation, on a background
+// thread because each look takes a few milliseconds of cross-process calls.
+sealed class TaskbarGaps
+{
+    public int LeftStart, LeftEnd, RightStart; // device pixels; the right gap ends at the tray
+}
+
+sealed class TaskbarScanner
+{
+    volatile TaskbarGaps gaps;
+    System.Windows.Automation.AutomationElement frame;
+
+    public TaskbarGaps Gaps { get { return gaps; } } // null until known
+
+    public void Start()
+    {
+        Thread t = new Thread(Loop);
+        t.IsBackground = true;
+        t.Priority = ThreadPriority.BelowNormal;
+        t.Start();
+    }
+
+    void Loop()
+    {
+        while (true)
+        {
+            try { gaps = Scan(); }
+            catch (Exception) { frame = null; gaps = null; } // explorer restarted, or no Windows 11 taskbar
+            Thread.Sleep(1500);
+        }
+    }
+
+    TaskbarGaps Scan()
+    {
+        if (frame == null)
+        {
+            IntPtr bar = Native.FindWindow("Shell_TrayWnd", null);
+            if (bar == IntPtr.Zero) return null;
+            frame = System.Windows.Automation.AutomationElement.FromHandle(bar).FindFirst(
+                System.Windows.Automation.TreeScope.Descendants,
+                new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.AutomationIdProperty, "TaskbarFrame"));
+            if (frame == null) return null;
+        }
+
+        System.Windows.Automation.AutomationElementCollection buttons = frame.FindAll(
+            System.Windows.Automation.TreeScope.Children,
+            new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Button));
+
+        System.Windows.Rect bounds = frame.Current.BoundingRectangle;
+        double widgetsRight = bounds.Left, widgetsLeft = double.MaxValue;
+        double appsLeft = double.MaxValue, appsRight = double.MinValue;
+        foreach (System.Windows.Automation.AutomationElement b in buttons)
+        {
+            System.Windows.Rect r = b.Current.BoundingRectangle;
+            if (r.IsEmpty || r.Width <= 0) continue;
+            if (b.Current.AutomationId == "WidgetsButton") { widgetsLeft = r.Left; widgetsRight = r.Right; continue; }
+            appsLeft = Math.Min(appsLeft, r.Left);
+            appsRight = Math.Max(appsRight, r.Right);
+        }
+        if (appsLeft == double.MaxValue) return null;
+
+        TaskbarGaps g = new TaskbarGaps();
+        // The weather widget sits at the far left only when the app buttons are centered.
+        g.LeftStart = (int)(widgetsLeft < appsLeft ? widgetsRight : bounds.Left);
+        g.LeftEnd = (int)appsLeft;
+        g.RightStart = (int)appsRight;
+        return g;
+    }
+}
+
 static class TextPainter
 {
     // Text is drawn without the world scale transform, at whole device pixels, so GDI+ can hint
@@ -111,22 +258,26 @@ static class TextPainter
 
 sealed class BatteryForm : Form
 {
-    const int LogicalW = 212, LogicalH = 40;
+    const int LogicalW = 340, LogicalH = 40;
     const float NetW = 70; // width of the internet speed block
+    const float SysColW = 38; // width of each CPU / RAM / GPU column
+    const float SysCompactW = 48; // the same three readings stacked in one narrow column
+    const float EdgeGap = 4; // space kept free on each side of the widget
     const string SettingsKey = @"Software\BatteryBar";
 
     readonly float scale;
     readonly int h, maxW;
     int w;
-    float logicalW, batteryW, netX;
+    float logicalW, batteryW, netX, sysX;
     readonly IntPtr memDc;
     readonly Bitmap bmp;
     readonly Graphics g;
-    readonly Font percentFont, timeFont, netFont;
+    readonly Font percentFont, timeFont, netFont, labelFont;
     readonly System.Windows.Forms.Timer frameTimer = new System.Windows.Forms.Timer();
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem statusItem, startupItem, iconItem, percentItem, remainingItem, endTimeItem, netItem, leftItem, rightItem;
+    readonly ToolStripMenuItem cpuItem, ramItem, gpuItem;
     readonly SlidingText percentText = new SlidingText(), timeText = new SlidingText();
 
     double lastFrame, nextPlace, nextPoll, nextTheme, nextFlip;
@@ -137,6 +288,19 @@ sealed class BatteryForm : Form
     long lastRx = -1, lastTx = -1;
     double lastNetSample, nextNet;
     double downBps, upBps;
+
+    // CPU, memory and GPU load in percent (-1 until the first reading).
+    bool showCpu = true, showRam = true, showGpu = true;
+    readonly GpuMonitor gpu = new GpuMonitor();
+    readonly TaskbarScanner taskbar = new TaskbarScanner();
+
+    // Narrower layouts used automatically when the free stretch of taskbar is too short:
+    // first the CPU / RAM / GPU readings stack into one column, then the time line goes.
+    bool compactSys, dropTime;
+    readonly Font smallFont, smallBoldFont;
+    long lastIdle = -1, lastBusyTotal;
+    float cpuLoad = -1f, ramLoad = -1f;
+    double ramUsedGb, ramTotalGb, nextSys;
     bool showUntil, hover, dragging, onScreen = true, lightTheme;
     int offsetX, dragStartMouse, dragStartOffset;
 
@@ -176,6 +340,9 @@ sealed class BatteryForm : Form
         percentFont = new Font("Segoe UI Semibold", 14f * scale, GraphicsUnit.Pixel);
         timeFont = new Font("Segoe UI Semibold", 12f * scale, GraphicsUnit.Pixel);
         netFont = new Font("Segoe UI Semibold", 12f * scale, GraphicsUnit.Pixel);
+        labelFont = new Font("Segoe UI", 10f * scale, GraphicsUnit.Pixel);
+        smallFont = new Font("Segoe UI", 10f * scale, GraphicsUnit.Pixel);
+        smallBoldFont = new Font("Segoe UI Semibold", 10.5f * scale, GraphicsUnit.Pixel);
 
         statusItem = new ToolStripMenuItem { Enabled = false };
         startupItem = new ToolStripMenuItem("Start with Windows");
@@ -187,6 +354,9 @@ sealed class BatteryForm : Form
         remainingItem = AddToggle("Show time remaining", delegate { showRemaining = !showRemaining; });
         endTimeItem = AddToggle("Show end time", delegate { showEndTime = !showEndTime; });
         netItem = AddToggle("Show internet speed", delegate { showNet = !showNet; lastRx = -1; });
+        cpuItem = AddToggle("Show CPU usage", delegate { showCpu = !showCpu; });
+        ramItem = AddToggle("Show memory usage", delegate { showRam = !showRam; });
+        gpuItem = AddToggle("Show GPU usage", delegate { showGpu = !showGpu; gpu.Enabled = showGpu; });
         menu.Items.Add(new ToolStripSeparator());
         leftItem = new ToolStripMenuItem("Place on left side");
         rightItem = new ToolStripMenuItem("Place on right side");
@@ -201,7 +371,10 @@ sealed class BatteryForm : Form
         menu.Opening += delegate
         {
             statusItem.Text = percent + "% · " + DescribeRemaining() +
-                (showNet ? "  ·  ↓ " + FormatSpeed(downBps) + "  ↑ " + FormatSpeed(upBps) : "");
+                (showNet ? "  ·  ↓ " + FormatSpeed(downBps) + "  ↑ " + FormatSpeed(upBps) : "") +
+                (showCpu ? "  ·  CPU " + FormatLoad(cpuLoad) : "") +
+                (showRam && ramTotalGb > 0 ? "  ·  RAM " + ramUsedGb.ToString("0.0") + " / " + ramTotalGb.ToString("0") + " GB" : "") +
+                (showGpu ? "  ·  GPU " + FormatLoad(gpu.Value) : "");
             startupItem.Checked = StartupEnabled();
             leftItem.Checked = placeLeft;
             rightItem.Checked = !placeLeft;
@@ -210,18 +383,28 @@ sealed class BatteryForm : Form
             remainingItem.Checked = showRemaining;
             endTimeItem.Checked = showEndTime;
             netItem.Checked = showNet;
+            cpuItem.Checked = showCpu;
+            ramItem.Checked = showRam;
+            gpuItem.Checked = showGpu;
             // At least one element must stay visible, or there is nothing left to right-click.
             bool lastOne = (showIcon ? 1 : 0) + (showPercent ? 1 : 0) + (showRemaining ? 1 : 0) +
-                           (showEndTime ? 1 : 0) + (showNet ? 1 : 0) == 1;
+                           (showEndTime ? 1 : 0) + (showNet ? 1 : 0) +
+                           (showCpu ? 1 : 0) + (showRam ? 1 : 0) + (showGpu ? 1 : 0) == 1;
             iconItem.Enabled = !(lastOne && showIcon);
             percentItem.Enabled = !(lastOne && showPercent);
             remainingItem.Enabled = !(lastOne && showRemaining);
             endTimeItem.Enabled = !(lastOne && showEndTime);
             netItem.Enabled = !(lastOne && showNet);
+            cpuItem.Enabled = !(lastOne && showCpu);
+            ramItem.Enabled = !(lastOne && showRam);
+            gpuItem.Enabled = !(lastOne && showGpu);
         };
 
         ReadTheme();
         Poll();
+        gpu.Enabled = showGpu;
+        gpu.Start();
+        taskbar.Start();
         frameTimer.Interval = 50;
         frameTimer.Tick += delegate { Frame(); };
     }
@@ -263,12 +446,42 @@ sealed class BatteryForm : Form
     // The widget shrinks to fit whatever is currently shown.
     void UpdateWidth()
     {
-        float text = showEndTime ? 88 : showRemaining ? 80 : showPercent ? 40 : 0;
-        batteryW = showIcon || text > 0 ? (showIcon ? 46 : 8) + text : 0;
-        netX = batteryW > 0 ? batteryW + 6 : 8;
-        logicalW = showNet ? netX + NetW : batteryW;
+        logicalW = LayoutWidth(compactSys, dropTime);
         w = Math.Min(maxW, (int)Math.Ceiling(logicalW * scale));
     }
+
+    // Logical width for a layout; also sets where each block starts.
+    float LayoutWidth(bool compact, bool noTime)
+    {
+        bool time = (showRemaining || showEndTime) && !noTime;
+        float text = !time ? (showPercent ? 40 : 0) : showEndTime ? 88 : 80;
+        batteryW = showIcon || text > 0 ? (showIcon ? 46 : 8) + text : 0;
+        netX = batteryW > 0 ? batteryW + 6 : 8;
+        float end = showNet ? netX + NetW : batteryW;
+        sysX = end > 0 ? end + 6 : 8;
+        int cols = SysColumns();
+        return cols == 0 ? end : sysX + (compact ? SysCompactW : cols * SysColW);
+    }
+
+    // Picks the widest layout that fits in the given device pixels; true if the layout changed.
+    bool FitTo(int available)
+    {
+        bool c = false, d = false;
+        if (LayoutWidth(false, false) * scale > available)
+        {
+            c = SysColumns() > 1;
+            if (LayoutWidth(c, false) * scale > available) d = true;
+        }
+        bool changed = c != compactSys || d != dropTime;
+        compactSys = c;
+        dropTime = d;
+        UpdateWidth();
+        return changed;
+    }
+
+    bool ShowTimeLine { get { return (showRemaining || showEndTime) && !dropTime; } }
+
+    int SysColumns() { return (showCpu ? 1 : 0) + (showRam ? 1 : 0) + (showGpu ? 1 : 0); }
 
     void LoadSettings()
     {
@@ -282,6 +495,9 @@ sealed class BatteryForm : Form
             showRemaining = Convert.ToInt32(k.GetValue("ShowRemaining", 1)) != 0;
             showEndTime = Convert.ToInt32(k.GetValue("ShowEndTime", 1)) != 0;
             showNet = Convert.ToInt32(k.GetValue("ShowNet", 1)) != 0;
+            showCpu = Convert.ToInt32(k.GetValue("ShowCpu", 1)) != 0;
+            showRam = Convert.ToInt32(k.GetValue("ShowRam", 1)) != 0;
+            showGpu = Convert.ToInt32(k.GetValue("ShowGpu", 1)) != 0;
         }
     }
 
@@ -294,6 +510,9 @@ sealed class BatteryForm : Form
             k.SetValue("ShowRemaining", showRemaining ? 1 : 0, RegistryValueKind.DWord);
             k.SetValue("ShowEndTime", showEndTime ? 1 : 0, RegistryValueKind.DWord);
             k.SetValue("ShowNet", showNet ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("ShowCpu", showCpu ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("ShowRam", showRam ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("ShowGpu", showGpu ? 1 : 0, RegistryValueKind.DWord);
         }
     }
 
@@ -408,6 +627,36 @@ sealed class BatteryForm : Form
         return (mb / 1024).ToString("0.0") + " GB/s";
     }
 
+    // ---- CPU and memory -----------------------------------------------------------------------
+
+    void PollSys()
+    {
+        long idle, kernel, user;
+        if (Native.GetSystemTimes(out idle, out kernel, out user))
+        {
+            long total = kernel + user; // kernel time includes idle time
+            if (lastIdle >= 0 && total > lastBusyTotal)
+                cpuLoad = Math.Max(0f, Math.Min(100f, 100f * (1f - (float)(idle - lastIdle) / (total - lastBusyTotal))));
+            lastIdle = idle;
+            lastBusyTotal = total;
+        }
+
+        Native.MEMORYSTATUSEX m = new Native.MEMORYSTATUSEX();
+        m.Length = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX));
+        if (Native.GlobalMemoryStatusEx(ref m) && m.TotalPhys > 0)
+        {
+            ramTotalGb = m.TotalPhys / 1073741824.0;
+            ramUsedGb = (m.TotalPhys - m.AvailPhys) / 1073741824.0;
+            ramLoad = (float)(100.0 * (m.TotalPhys - m.AvailPhys) / m.TotalPhys);
+        }
+    }
+
+    static string FormatLoad(float v)
+    {
+        if (v == -2f) return "n/a";
+        return v < 0 ? "–" : (int)Math.Round(v) + "%";
+    }
+
     void ReadTheme()
     {
         using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
@@ -447,10 +696,32 @@ sealed class BatteryForm : Form
         if (tray != IntPtr.Zero && Native.GetWindowRect(tray, out trayRect) && trayRect.Right > trayRect.Left)
             anchor = trayRect.Left;
 
-        int home = placeLeft
-            ? barRect.Left + (int)((WeatherWidgetEnabled() ? 150 : 8) * scale)
-            : anchor - w - (int)(6 * scale);
-        int x = Math.Max(screen.Left, Math.Min(screen.Right - w, home + offsetX));
+        // Stay inside the free stretch of taskbar on the chosen side, shrinking to fit it.
+        // Until the taskbar buttons are known, fall back to fixed guesses.
+        int margin = (int)(EdgeGap * scale);
+        TaskbarGaps gaps = taskbar.Gaps;
+        int lo, hi;
+        if (gaps != null)
+        {
+            lo = (placeLeft ? gaps.LeftStart : gaps.RightStart) + margin;
+            hi = (placeLeft ? gaps.LeftEnd : anchor) - margin;
+            if (FitTo(hi - lo)) { Size = new Size(w, h); timeText.Set(TimeLine()); }
+        }
+        else
+        {
+            lo = placeLeft ? barRect.Left + (int)((WeatherWidgetEnabled() ? 150 : 8) * scale) : screen.Left;
+            hi = placeLeft ? screen.Right : anchor - margin;
+        }
+
+        int home = placeLeft ? lo : hi - w;
+        int x = home + offsetX;
+        if (hi - lo >= w)
+        {
+            x = Math.Max(lo, Math.Min(hi - w, x));
+            if (gaps != null) offsetX = x - home; // a drag can't push it over the taskbar buttons
+        }
+        else x = home; // not even the narrowest layout fits; keep to the side it was put on
+        x = Math.Max(screen.Left, Math.Min(screen.Right - w, x));
         int y = barRect.Top + (barRect.Bottom - barRect.Top - h) / 2;
         Native.SetWindowPos(Handle, Native.HWND_TOPMOST, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
@@ -468,6 +739,7 @@ sealed class BatteryForm : Form
         if (now >= nextFlip) { nextFlip = now + 6; showUntil = !showUntil; nextPoll = 0; }
         if (now >= nextPoll) { nextPoll = now + 3; Poll(); }
         if (showNet && now >= nextNet) { nextNet = now + 1; PollNet(now); }
+        if (now >= nextSys) { nextSys = now + 1; PollSys(); }
         if (!onScreen) return; // nothing to animate while hidden
 
         percentText.Advance(dt);
@@ -501,12 +773,59 @@ sealed class BatteryForm : Form
         if (showIcon) DrawBattery(time, ink);
 
         float tx = showIcon ? 46 : 8, tw = batteryW - tx;
-        bool timeLine = showRemaining || showEndTime;
+        bool timeLine = ShowTimeLine;
         if (showPercent) percentText.Draw(g, percentFont, ink, shadow, tx, timeLine ? 2 : 10, tw, 19, scale);
         if (timeLine)
             timeText.Draw(g, timeFont, Color.FromArgb(230, ink), shadow, tx, showPercent ? 20 : 11, tw, 18, scale);
 
         if (showNet) DrawNet(ink, shadow);
+        if (SysColumns() > 0) DrawSys(ink, shadow);
+    }
+
+    // CPU / RAM / GPU columns: a small label over the load, tinted amber and red when it runs high.
+    void DrawSys(Color ink, Color shadow)
+    {
+        if (batteryW > 0 || showNet)
+            using (Pen divider = new Pen(Color.FromArgb(50, ink), 1f))
+                g.DrawLine(divider, sysX - 3, 11, sysX - 3, 29);
+
+        GraphicsState saved = g.Save();
+        g.ResetTransform();
+        float x = sysX + 2;
+        if (compactSys)
+        {
+            // One row per reading, centered vertically.
+            int rows = SysColumns();
+            float step = rows == 3 ? 12.5f : 15f;
+            float y = (LogicalH - (rows - 1) * step - 13) / 2;
+            if (showCpu) { DrawLoadRow("CPU", cpuLoad, x, y, ink, shadow); y += step; }
+            if (showRam) { DrawLoadRow("RAM", ramLoad, x, y, ink, shadow); y += step; }
+            if (showGpu) DrawLoadRow("GPU", gpu.Value, x, y, ink, shadow);
+        }
+        else
+        {
+            if (showCpu) { DrawLoad("CPU", cpuLoad, x, ink, shadow); x += SysColW; }
+            if (showRam) { DrawLoad("RAM", ramLoad, x, ink, shadow); x += SysColW; }
+            if (showGpu) DrawLoad("GPU", gpu.Value, x, ink, shadow);
+        }
+        g.Restore(saved);
+    }
+
+    static Color LoadColor(float load, Color ink)
+    {
+        return load >= 90 ? Color.FromArgb(240, 80, 70) : load >= 75 ? Color.FromArgb(245, 170, 50) : Color.FromArgb(230, ink);
+    }
+
+    void DrawLoad(string label, float load, float x, Color ink, Color shadow)
+    {
+        TextPainter.Draw(g, label, labelFont, Color.FromArgb(165, ink), shadow, x, 5, 1f, scale);
+        TextPainter.Draw(g, FormatLoad(load), netFont, LoadColor(load, ink), shadow, x, 20, 1f, scale);
+    }
+
+    void DrawLoadRow(string label, float load, float x, float y, Color ink, Color shadow)
+    {
+        TextPainter.Draw(g, label, smallFont, Color.FromArgb(165, ink), shadow, x, y + 0.5f, 1f, scale);
+        TextPainter.Draw(g, FormatLoad(load), smallBoldFont, LoadColor(load, ink), shadow, x + 23, y, 1f, scale);
     }
 
     void DrawNet(Color ink, Color shadow)

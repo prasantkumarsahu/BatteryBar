@@ -24,7 +24,7 @@ if ($p.ExitCode -ne 0) { Write-Warning "Could not create the startup task" }
 $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryBar'
 New-Item $arp -Force | Out-Null
 Set-ItemProperty $arp DisplayName 'BatteryBar'
-Set-ItemProperty $arp DisplayVersion '1.0.0'
+Set-ItemProperty $arp DisplayVersion '1.1.0'
 Set-ItemProperty $arp DisplayIcon $exe
 Set-ItemProperty $arp InstallLocation $dir
 Set-ItemProperty $arp UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dir\uninstall.ps1`""
