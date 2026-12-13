@@ -24,7 +24,9 @@ $w.Write($png)
 $w.Close()
 
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$wpf = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF"
 & $csc /nologo /target:winexe /optimize+ /out:BatteryBar.exe /win32icon:BatteryBar.ico `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll BatteryBar.cs
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+    /r:"$wpf\UIAutomationClient.dll" /r:"$wpf\UIAutomationTypes.dll" /r:"$wpf\WindowsBase.dll" BatteryBar.cs
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built $PSScriptRoot\BatteryBar.exe"

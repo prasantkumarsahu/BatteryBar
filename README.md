@@ -6,6 +6,7 @@ A small Windows 11 widget that sits on the taskbar and shows:
 - battery percentage
 - time remaining, alternating with the time it will run out ("until 11:42 PM")
 - internet upload and download speed
+- CPU, memory and GPU usage (GPU is the busiest engine, as in Task Manager); turns amber at 75% and red at 90%
 
 Right-click it to show or hide each part, put it on the left or right side of the taskbar,
 reset its position, or turn "Start with Windows" on or off. Drag it to move it along the taskbar.
