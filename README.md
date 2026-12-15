@@ -39,6 +39,10 @@ Uninstall from Settings > Apps > Installed apps, or run `uninstall.ps1` from the
 On Linux BatteryBar is a GNOME Shell extension (GNOME 45 or newer, Wayland or X11) in
 [`linux/`](linux). It shows the same things in the top bar, with the same animated battery.
 
+![BatteryBar in the GNOME top bar](docs/images/linux-widget.png)
+
+Full guide: [docs/linux.md](docs/linux.md) (install, menu, where each number comes from, troubleshooting).
+
 ```bash
 ./linux/install.sh
 ```
