@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.batterybar" path="/org/gnome/shell/extensions/batterybar/">
+    <key name="show-icon" type="b"><default>true</default><summary>Show battery icon</summary></key>
+    <key name="show-percent" type="b"><default>true</default><summary>Show percentage</summary></key>
+    <key name="show-remaining" type="b"><default>true</default><summary>Show time remaining</summary></key>
+    <key name="show-end-time" type="b"><default>true</default><summary>Show end time</summary></key>
+    <key name="show-net" type="b"><default>true</default><summary>Show internet speed</summary></key>
+    <key name="show-cpu" type="b"><default>true</default><summary>Show CPU usage</summary></key>
+    <key name="show-ram" type="b"><default>true</default><summary>Show memory usage</summary></key>
+    <key name="show-gpu" type="b"><default>true</default><summary>Show GPU usage</summary></key>
+    <key name="position" type="s">
+      <choices><choice value="left"/><choice value="center"/><choice value="right"/></choices>
+      <default>'right'</default>
+      <summary>Which part of the top bar it sits in</summary>
+    </key>
+  </schema>
+</schemalist>
