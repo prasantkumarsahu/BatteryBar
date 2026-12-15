@@ -7,7 +7,13 @@ things as the Windows widget.
 
 ## What it shows
 
-![BatteryBar close-up](images/linux-widget.png)
+Charging:
+
+![BatteryBar while charging](images/linux-widget.png)
+
+On battery, running low:
+
+![BatteryBar on battery at 10%](images/linux-widget-battery.png)
 
 From left to right:
 
@@ -48,6 +54,8 @@ gnome-extensions enable batterybar@prasantkumarsahu.github.io
 ## Use it
 
 Click BatteryBar in the top bar to open its menu:
+
+![BatteryBar menu](images/linux-menu.png)
 
 - The first two lines show full battery and system details, such as RAM used out of total
 - Switches to show or hide the battery icon, percentage, time remaining, end time, internet speed, CPU, memory and GPU
