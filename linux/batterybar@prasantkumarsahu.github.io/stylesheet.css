@@ -1,0 +1,13 @@
+.batterybar { spacing: 6px; padding: 0 2px; }
+.batterybar-col { spacing: 0; }
+.batterybar-big { font-size: 10.5pt; font-weight: bold; font-feature-settings: "tnum"; }
+.batterybar-small { font-size: 8.5pt; font-feature-settings: "tnum"; }
+.batterybar-label { font-size: 7.5pt; color: rgba(255,255,255,0.65); }
+.batterybar-value { font-size: 8.5pt; font-weight: bold; font-feature-settings: "tnum"; min-width: 2.6em; }
+.batterybar-speed { font-size: 8.5pt; font-feature-settings: "tnum"; min-width: 5.6em; }
+.batterybar-up { color: #ffaa50; font-size: 7pt; }
+.batterybar-down { color: #5ac8ff; font-size: 7pt; }
+.batterybar-idle { opacity: 110; }
+.batterybar-warn { color: #f5aa32; }
+.batterybar-crit { color: #f05046; }
+.batterybar-divider { width: 1px; margin: 9px 1px; background-color: rgba(255,255,255,0.2); }
