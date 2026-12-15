@@ -1,18 +1,24 @@
 # Builds the Windows and Linux downloads and publishes a GitHub release when a version tag (v1.2.3) is pushed.
+# Pull requests run the same builds, without publishing, to catch build breaks early.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  pull_request:
 
 permissions:
   contents: write
+
+env:
+  # The tag (v1.2.3) for releases; "dev" for pull request builds, whose ref name (5/merge) has a slash.
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'dev' }}
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build BatteryBar.exe
         shell: powershell
         run: .\build.ps1
@@ -21,8 +27,8 @@ jobs:
         run: |
           New-Item -ItemType Directory BatteryBar-windows | Out-Null
           Copy-Item BatteryBar.exe, install.ps1, uninstall.ps1, README.md BatteryBar-windows
-          Compress-Archive BatteryBar-windows\* "BatteryBar-$env:GITHUB_REF_NAME-windows.zip"
-      - uses: actions/upload-artifact@v4
+          Compress-Archive BatteryBar-windows\* "BatteryBar-$env:VERSION-windows.zip"
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: BatteryBar-*-windows.zip
@@ -30,7 +36,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package the GNOME Shell extension
         run: |
           uuid=batterybar@prasantkumarsahu.github.io
@@ -41,8 +47,8 @@ jobs:
           mkdir BatteryBar-linux
           cp -r linux/. BatteryBar-linux/
           cp README.md docs/linux.md BatteryBar-linux/
-          tar czf "BatteryBar-$GITHUB_REF_NAME-linux.tar.gz" BatteryBar-linux
-      - uses: actions/upload-artifact@v4
+          tar czf "BatteryBar-$VERSION-linux.tar.gz" BatteryBar-linux
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
@@ -50,11 +56,12 @@ jobs:
             BatteryBar-*-linux.tar.gz
 
   release:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
           path: dist
