@@ -1,5 +1,7 @@
 # BatteryBar
 
+[![Build](https://github.com/prasantkumarsahu/BatteryBar/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/prasantkumarsahu/BatteryBar/actions/workflows/release.yml?query=branch%3Amain)
+
 A small widget that sits on the Windows 11 taskbar or the GNOME top bar on Linux and shows:
 
 - an animated battery (the liquid edge moves; the highlight drains while on battery and fills while charging)

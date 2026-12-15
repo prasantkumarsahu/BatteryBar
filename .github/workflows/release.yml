@@ -1,9 +1,11 @@
 # Builds the Windows and Linux downloads and publishes a GitHub release when a version tag (v1.2.3) is pushed.
-# Pull requests run the same builds, without publishing, to catch build breaks early.
-name: Release
+# Pull requests and pushes to main run the same builds without publishing, to catch build breaks early
+# (and to give the README's build badge a status).
+name: Build
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   pull_request:
 
