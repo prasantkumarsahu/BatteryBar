@@ -1,0 +1,67 @@
+# Builds the Windows and Linux downloads and publishes a GitHub release when a version tag (v1.2.3) is pushed.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build BatteryBar.exe
+        shell: powershell
+        run: .\build.ps1
+      - name: Package
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory BatteryBar-windows | Out-Null
+          Copy-Item BatteryBar.exe, install.ps1, uninstall.ps1, README.md BatteryBar-windows
+          Compress-Archive BatteryBar-windows\* "BatteryBar-$env:GITHUB_REF_NAME-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: BatteryBar-*-windows.zip
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the GNOME Shell extension
+        run: |
+          uuid=batterybar@prasantkumarsahu.github.io
+          glib-compile-schemas "linux/$uuid/schemas"
+          # The extension zip is what `gnome-extensions install` takes: the extension's files at the top level.
+          (cd "linux/$uuid" && zip -r "$GITHUB_WORKSPACE/$uuid.shell-extension.zip" .)
+          # The full folder with install.sh / uninstall.sh, for people who prefer the script.
+          mkdir BatteryBar-linux
+          cp -r linux/. BatteryBar-linux/
+          cp README.md docs/linux.md BatteryBar-linux/
+          tar czf "BatteryBar-$GITHUB_REF_NAME-linux.tar.gz" BatteryBar-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            *.shell-extension.zip
+            BatteryBar-*-linux.tar.gz
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "BatteryBar $GITHUB_REF_NAME" "${args[@]}"
