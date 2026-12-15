@@ -41,6 +41,8 @@ On Linux BatteryBar is a GNOME Shell extension (GNOME 45 or newer, Wayland or X1
 
 ![BatteryBar in the GNOME top bar](docs/images/linux-widget.png)
 
+<img src="docs/images/linux-menu.png" alt="BatteryBar menu" width="290">
+
 Full guide: [docs/linux.md](docs/linux.md) (install, menu, where each number comes from, troubleshooting).
 
 ```bash
