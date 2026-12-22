@@ -19,7 +19,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("BatteryBar")]
 [assembly: AssemblyProduct("BatteryBar")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Native
 {
