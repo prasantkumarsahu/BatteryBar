@@ -219,6 +219,10 @@ class BatteryBarIndicator extends PanelMenu.Button {
         this._ramUsedGb = 0;
         this._ramTotalGb = 0;
         this._gpu = new GpuMonitor();
+        this._disk = -1;
+        this._diskUsedGb = 0;
+        this._diskTotalGb = 0;
+        this._nextDisk = 0;
 
         this._settingIds = [];
         this._buildPanel();
@@ -291,7 +295,7 @@ class BatteryBarIndicator extends PanelMenu.Button {
         this._sysDivider = new St.Widget({style_class: 'batterybar-divider'});
         box.add_child(this._sysDivider);
         this._sys = {};
-        for (const key of ['cpu', 'ram', 'gpu']) {
+        for (const key of ['cpu', 'ram', 'gpu', 'disk']) {
             const value = label('batterybar-value', '–');
             const col = column(label('batterybar-label', key.toUpperCase()), value);
             box.add_child(col);
@@ -306,6 +310,8 @@ class BatteryBarIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._statusItem);
         this._sysItem = new PopupMenu.PopupMenuItem('', {reactive: false});
         this.menu.addMenuItem(this._sysItem);
+        this._diskItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this.menu.addMenuItem(this._diskItem);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const toggles = [
@@ -317,6 +323,7 @@ class BatteryBarIndicator extends PanelMenu.Button {
             ['show-cpu', 'Show CPU usage'],
             ['show-ram', 'Show memory usage'],
             ['show-gpu', 'Show GPU usage'],
+            ['show-disk', 'Show disk usage'],
         ];
         for (const [key, text] of toggles) {
             const item = new PopupMenu.PopupSwitchMenuItem(text, this._settings.get_boolean(key));
@@ -365,7 +372,7 @@ class BatteryBarIndicator extends PanelMenu.Button {
         this._netDivider.visible = net && batteryShown;
 
         let anySys = false;
-        for (const key of ['cpu', 'ram', 'gpu']) {
+        for (const key of ['cpu', 'ram', 'gpu', 'disk']) {
             const on = s.get_boolean(`show-${key}`);
             this._sys[key].col.visible = on;
             anySys ||= on;
@@ -513,9 +520,15 @@ class BatteryBarIndicator extends PanelMenu.Button {
         if (this._settings.get_boolean('show-net')) this._pollNet();
         this._pollSys();
         if (this._settings.get_boolean('show-gpu')) this._gpu.sample();
+        // Disk fills slowly; every 30 seconds is plenty.
+        const now = GLib.get_monotonic_time();
+        if (now >= this._nextDisk) {
+            this._nextDisk = now + 30e6;
+            this._pollDisk();
+        }
 
-        const sys = {cpu: this._cpu, ram: this._ram, gpu: this._gpu.value};
-        for (const key of ['cpu', 'ram', 'gpu']) {
+        const sys = {cpu: this._cpu, ram: this._ram, gpu: this._gpu.value, disk: this._disk};
+        for (const key of ['cpu', 'ram', 'gpu', 'disk']) {
             const v = sys[key];
             const l = this._sys[key].value;
             l.text = formatLoad(v);
@@ -585,6 +598,24 @@ class BatteryBarIndicator extends PanelMenu.Button {
         }
     }
 
+    // How full the drive holding / is, as df reports it: used / (used + available to users).
+    // The blocks reserved for root count as neither, so the numbers match df and the Disks app.
+    _pollDisk() {
+        try {
+            const info = Gio.File.new_for_path('/').query_filesystem_info('filesystem::size,filesystem::free,filesystem::used', null);
+            const size = info.get_attribute_uint64('filesystem::size');
+            const free = info.get_attribute_uint64('filesystem::free');
+            const used = info.has_attribute('filesystem::used') ? info.get_attribute_uint64('filesystem::used') : size - free;
+            if (used + free > 0) {
+                this._disk = 100 * used / (used + free);
+                this._diskUsedGb = used / 1e9;
+                this._diskTotalGb = size / 1e9;
+            }
+        } catch (e) {
+            this._disk = -2;
+        }
+    }
+
     _updateMenuStatus() {
         if (this._present) {
             let status = `Battery ${this._percent}% · ${this._describeRemaining()}`;
@@ -596,6 +627,10 @@ class BatteryBarIndicator extends PanelMenu.Button {
         }
         this._sysItem.label.text = `CPU ${formatLoad(this._cpu)} · RAM ${this._ramUsedGb.toFixed(1)} / ` +
             `${this._ramTotalGb.toFixed(1)} GB · GPU ${formatLoad(this._gpu.value)}`;
+        this._diskItem.label.text = this._disk >= 0
+            ? `Disk ${this._diskUsedGb.toFixed(0)} / ${this._diskTotalGb.toFixed(0)} GB used (${formatLoad(this._disk)}) · ` +
+              `${(this._diskTotalGb - this._diskUsedGb).toFixed(0)} GB free`
+            : 'Disk n/a';
     }
 
     destroy() {
