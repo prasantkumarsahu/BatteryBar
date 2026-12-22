@@ -24,6 +24,7 @@ From left to right:
 | Time line | On battery: "3h 28m left" alternating with "until 11:42 PM". Charging: "1h 05m to full" alternating with "full at 11:42 PM". Otherwise "Fully charged" or "Plugged in". Changes slide in. |
 | Internet speed | Upload (orange ▲) and download (blue ▼), updated every second. An arrow is bright while data is moving that way and dim when idle. |
 | CPU / RAM / GPU | Usage, updated every second. Turns amber at 75% and red at 90%. |
+| DISK | How full the drive holding `/` is, updated every 30 seconds. Turns amber at 75% and red at 90%. |
 
 Times follow your clock setting (Settings > System > Date & Time > Time Format).
 
@@ -57,8 +58,8 @@ Click BatteryBar in the top bar to open its menu:
 
 ![BatteryBar menu](images/linux-menu.png)
 
-- The first two lines show full battery and system details, such as RAM used out of total
-- Switches to show or hide the battery icon, percentage, time remaining, end time, internet speed, CPU, memory and GPU
+- The first lines show full battery, system and disk details, such as RAM used out of total and disk space free
+- Switches to show or hide the battery icon, percentage, time remaining, end time, internet speed, CPU, memory, GPU and disk
 - **Position in top bar**: left, center or right
 - **Power Settings** opens GNOME's power settings
 
@@ -84,6 +85,7 @@ This turns the extension off, removes it and clears its settings.
 | Internet speed | `/proc/net/dev`, counting only interfaces backed by real hardware. Docker, bridges, VMs and VPN tunnels carry copies of the same traffic, so they are skipped. |
 | CPU | `/proc/stat` |
 | Memory | `/proc/meminfo` (used = total − available) |
+| Disk | The filesystem holding `/`, calculated like `df`: used ÷ (used + available). Space reserved for root counts as neither, so it matches `df` and the Disks app. |
 | GPU, AMD | `/sys/class/drm/card*/device/gpu_busy_percent` |
 | GPU, Intel | The GPU's idle-time counter (`rc6_residency_ms` on i915, `idle_residency_ms` on xe); busy = 1 − idle time / elapsed time |
 | GPU, NVIDIA | `nvidia-smi`, when it is installed |

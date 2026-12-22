@@ -1,7 +1,7 @@
 {
   "uuid": "batterybar@prasantkumarsahu.github.io",
   "name": "BatteryBar",
-  "description": "Animated battery, internet speed and CPU / RAM / GPU usage in the top bar.",
+  "description": "Animated battery, internet speed and CPU / RAM / GPU / disk usage in the top bar.",
   "url": "https://github.com/prasantkumarsahu/BatteryBar",
   "settings-schema": "org.gnome.shell.extensions.batterybar",
   "shell-version": ["45", "46", "47", "48", "49", "50"],

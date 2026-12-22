@@ -9,6 +9,7 @@
     <key name="show-cpu" type="b"><default>true</default><summary>Show CPU usage</summary></key>
     <key name="show-ram" type="b"><default>true</default><summary>Show memory usage</summary></key>
     <key name="show-gpu" type="b"><default>true</default><summary>Show GPU usage</summary></key>
+    <key name="show-disk" type="b"><default>true</default><summary>Show disk usage</summary></key>
     <key name="position" type="s">
       <choices><choice value="left"/><choice value="center"/><choice value="right"/></choices>
       <default>'right'</default>
